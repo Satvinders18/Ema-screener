@@ -1,54 +1,72 @@
-import yfinance as yf, pandas as pd, requests, os, json
+import yfinance as yf, pandas as pd, requests, os, json, datetime
 import warnings
 warnings.filterwarnings('ignore')
+
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
+
 def send_telegram(msg):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    requests.post(url, json={"chat_id": CHAT_ID, "text": msg, "parse_mode": "Markdown"}, timeout=10)
+    requests.post(url, json={"chat_id": CHAT_ID, "text": msg})
+
 sent_file = "sent_alerts.json"
-sent = set(json.load(open(sent_file))) if os.path.exists(sent_file) else set()
+today = str(datetime.date.today())
+try:
+    state = json.load(open(sent_file))
+except:
+    state = {}
+if state.get("date") != today:
+    state = {"date": today, "stocks": []}
+sent = set(state["stocks"])
+
 print("Loading Nifty 500 List...")
 url_nse = "https://archives.nseindia.com/content/indices/ind_nifty500list.csv"
-symbols = [s + ".NS" for s in pd.read_csv(url_nse)['Symbol'].tolist()]
+symbols = [s + ".NS" for s in pd.read_csv(url_nse, storage_options={"User-Agent":"Mozilla/5.0"})['Symbol'].tolist()]
 print(f"Total Stocks: {len(symbols)}")
-daily_data = yf.download(symbols, period="6mo", interval="1d", progress=False, auto_adjust=True, group_by='ticker', threads=True)
-intraday_data = yf.download(symbols, period="5d", interval="15m", progress=False, auto_adjust=True, group_by='ticker', threads=True)
-results = []
-for sym in symbols:
+
+def psar_below(df):
+    high, low, close = df['High'], df['Low'], df['Close']
+    psar, ep, af, up = float(low.iloc[-20]), float(high.iloc[-20]), 0.02, True
+    for i in range(-19, 0):
+        if up:
+            psar = psar + af * (ep - psar)
+            if high.iloc[i] > ep:
+                ep, af = float(high.iloc[i]), min(af + 0.02, 0.2)
+            if low.iloc[i] < psar:
+                up, psar, ep, af = False, ep, float(low.iloc[i]), 0.02
+        else:
+            psar = psar + af * (ep - psar)
+            if low.iloc[i] < ep:
+                ep, af = float(low.iloc[i]), min(af + 0.02, 0.2)
+            if high.iloc[i] > psar:
+                up, psar, ep, af = True, ep, float(high.iloc[i]), 0.02
+    return up and psar < float(close.iloc[-1])
+
+for symbol in symbols:
     try:
-        try: d_close = daily_data[sym]['Close'].dropna()
-        except: continue
-        if len(d_close) < 30: continue
-        d_e5 = d_close.ewm(span=5, adjust=False).mean().iloc[-1]
-        d_e10 = d_close.ewm(span=10, adjust=False).mean().iloc[-1]
-        d_e20 = d_close.ewm(span=20, adjust=False).mean().iloc[-1]
-        if not (d_e5 > d_e10 > d_e20): continue
-        try: i_df = intraday_data[sym].dropna()
-        except: continue
-        if len(i_df) < 30: continue
-        close = i_df['Close']
-        vol = float(i_df['Volume'].iloc[-1])
-        price = float(close.iloc[-1])
-        if price < 100 or vol < 10000: continue
-        e5 = close.ewm(span=5, adjust=False).mean()
-        e10 = close.ewm(span=10, adjust=False).mean()
-        e20 = close.ewm(span=20, adjust=False).mean()
-        fresh = (e5.iloc[-2] < e10.iloc[-2]) and (e5.iloc[-1] > e10.iloc[-1]) and (e10.iloc[-1] > e20.iloc[-1])
-        if not fresh: continue
-        key = f"{sym}_{str(i_df.index[-1])}"
-        if key in sent: continue
-        sent.add(key)
-        results.append({"Stock": sym.replace(".NS",""), "Price": round(price,2), "EMA5": round(float(e5.iloc[-1]),2), "EMA10": round(float(e10.iloc[-1]),2), "EMA20": round(float(e20.iloc[-1]),2), "Time": str(i_df.index[-1])})
-    except: continue
-df_out = pd.DataFrame(results)
-if not df_out.empty:
-    msg = f"🔥 *ALL STOCKS | STRONG SIGNAL* 🔥\nDaily Bullish ✅ + 15m Fresh Cross\nTotal: {len(df_out)}\n"
-    for _, row in df_out.iterrows():
-        msg += f"\n✅ *{row['Stock']}* - Rs.{row['Price']} | EMA {row['EMA5']} > {row['EMA10']} > {row['EMA20']}"
-    msg += f"\n\nTime: {df_out.iloc[0]['Time']}\nDhan me Volume check karke hi lena."
-    send_telegram(msg)
-    print(msg)
-    json.dump(list(sent), open(sent_file, "w"))
-else:
-    print("All 500 me koi Strong Signal nahi")
+        if symbol in sent:
+            continue
+        df = yf.download(symbol, period="6mo", interval="1d", progress=False, auto_adjust=True)
+        if len(df) < 30:
+            continue
+        if df.columns.nlevels > 1:
+            df.columns = df.columns.get_level_values(0)
+        df['EMA5'] = df['Close'].ewm(span=5, adjust=False).mean()
+        df['EMA10'] = df['Close'].ewm(span=10, adjust=False).mean()
+        df['EMA20'] = df['Close'].ewm(span=20, adjust=False).mean()
+        last, prev = df.iloc[-1], df.iloc[-2]
+        price = float(last['Close'])
+        emas = [float(prev['EMA5']), float(prev['EMA10']), float(prev['EMA20'])]
+        spread = (max(emas) - min(emas)) / price
+        crossover = float(last['EMA5']) > float(last['EMA10']) > float(last['EMA20'])
+        was_not = float(prev['EMA5']) <= float(prev['EMA10'])
+        if spread < 0.003 and crossover and was_not and psar_below(df):
+            send_telegram(f"🚀 EMA Crossover Alert\nStock: {symbol}\nPrice: {price:.2f}\n5/10/20 EMA ek point pe cross hue\nPSAR Bullish - Daily TF")
+            sent.add(symbol)
+            print("Alert:", symbol)
+    except Exception as e:
+        print(symbol, e)
+        continue
+
+json.dump({"date": today, "stocks": list(sent)}, open(sent_file, "w"))
+print("Scan Done")
