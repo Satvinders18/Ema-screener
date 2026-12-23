@@ -60,7 +60,17 @@ for symbol in symbols:
         spread = (max(emas) - min(emas)) / price
         crossover = float(last['EMA5']) > float(last['EMA10']) > float(last['EMA20'])
         was_not = float(prev['EMA5']) <= float(prev['EMA10'])
-        if spread < 0.003 and crossover and was_not and psar_below(df):
+        old = df.iloc[-4]
+       
+        emas_now = [float(last['EMA5']), float(last['EMA10']), float(last['EMA20'])]
+        emas_old = [float(old['EMA5']), float(old['EMA10']), float(old['EMA20'])]
+        spread_now = (max(emas_now) - min(emas_now)) / price
+        spread_old = (max(emas_old) - min(emas_old)) / float(old['Close'])
+        if spread_now < 0.0025 and spread_now < spread_old and float(last['EMA5']) < float(last['EMA20']) and symbol + "-PRE" not in sent:
+                send_telegram(f"🔶 PRE-CROSSOVER WATCH: {symbol}\nPrice: {price:.2f}\nEMA Gap: {spread_now*100:.2f}%\nCross 1-2 din me ho sakta hai")
+                sent.add(symbol + "-PRE")
+                print("Pre-Alert:", symbol)
+        if spread < 0.002 and crossover and was_not and psar_below(df):
             send_telegram(f"🚀 EMA Crossover Alert\nStock: {symbol}\nPrice: {price:.2f}\n5/10/20 EMA ek point pe cross hue\nPSAR Bullish - Daily TF")
             sent.add(symbol)
             print("Alert:", symbol)
