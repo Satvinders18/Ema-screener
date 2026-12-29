@@ -70,7 +70,7 @@ for symbol in symbols:
                 send_telegram(f"🔶 PRE-CROSSOVER WATCH: {symbol}\nPrice: {price:.2f}\nEMA Gap: {spread_now*100:.2f}%\nCross 1-2 din me ho sakta hai")
                 sent.add(symbol + "-PRE")
                 print("Pre-Alert:", symbol)
-        if spread < 0.002 and crossover and was_not and psar_below(df):
+        if spread < 0.006 and crossover and was_not and psar_below(df):
             send_telegram(f"🚀 EMA Crossover Alert\nStock: {symbol}\nPrice: {price:.2f}\n5/10/20 EMA ek point pe cross hue\nPSAR Bullish - Daily TF")
             sent.add(symbol)
             print("Alert:", symbol)
