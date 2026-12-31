@@ -1,7 +1,7 @@
 name: EMA Screener Every 15 Min
 on:
   schedule:
-    - cron: '*/15 3-10 * * 1-5'
+    - cron: '0 9 * * 1-5'
   workflow_dispatch:
 jobs:
   scan:
