@@ -1,6 +1,12 @@
 import yfinance as yf, pandas as pd, requests, os, json, datetime
 import warnings
+from zoneinfo import ZoneInfo
 warnings.filterwarnings('ignore')
+
+now = datetime.datetime.now(ZoneInfo("Asia/Kolkata"))
+if now.weekday() >= 5 or not (datetime.time(14,30) <= now.time() <= datetime.time(15,10)):
+    print("Time sahi nahi hai, scan skip:", now)
+    exit()
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("CHAT_ID")
@@ -10,7 +16,7 @@ def send_telegram(msg):
     requests.post(url, json={"chat_id": CHAT_ID, "text": msg})
 
 sent_file = "sent_alerts.json"
-today = str(datetime.date.today())
+today = str(now.date())
 try:
     state = json.load(open(sent_file))
 except:
@@ -42,15 +48,16 @@ def psar_below(df):
                 up, psar, ep, af = True, ep, float(high.iloc[i]), 0.02
     return up and psar < float(close.iloc[-1])
 
+print("Downloading data...")
+data = yf.download(symbols, period="6mo", interval="1d", group_by="ticker", progress=False, auto_adjust=True, threads=True)
+
 for symbol in symbols:
     try:
         if symbol in sent:
             continue
-        df = yf.download(symbol, period="6mo", interval="1d", progress=False, auto_adjust=True)
+        df = data[symbol].dropna().copy()
         if len(df) < 30:
             continue
-        if df.columns.nlevels > 1:
-            df.columns = df.columns.get_level_values(0)
         df['EMA5'] = df['Close'].ewm(span=5, adjust=False).mean()
         df['EMA10'] = df['Close'].ewm(span=10, adjust=False).mean()
         df['EMA20'] = df['Close'].ewm(span=20, adjust=False).mean()
@@ -61,15 +68,14 @@ for symbol in symbols:
         crossover = float(last['EMA5']) > float(last['EMA10']) > float(last['EMA20'])
         was_not = float(prev['EMA5']) <= float(prev['EMA10'])
         old = df.iloc[-4]
-       
         emas_now = [float(last['EMA5']), float(last['EMA10']), float(last['EMA20'])]
         emas_old = [float(old['EMA5']), float(old['EMA10']), float(old['EMA20'])]
         spread_now = (max(emas_now) - min(emas_now)) / price
         spread_old = (max(emas_old) - min(emas_old)) / float(old['Close'])
         if spread_now < 0.0025 and spread_now < spread_old and float(last['EMA5']) < float(last['EMA20']) and symbol + "-PRE" not in sent:
-                send_telegram(f"🔶 PRE-CROSSOVER WATCH: {symbol}\nPrice: {price:.2f}\nEMA Gap: {spread_now*100:.2f}%\nCross 1-2 din me ho sakta hai")
-                sent.add(symbol + "-PRE")
-                print("Pre-Alert:", symbol)
+            send_telegram(f"🔶 PRE-CROSSOVER WATCH: {symbol}\nPrice: {price:.2f}\nEMA Gap: {spread_now*100:.2f}%\nCross 1-2 din me ho sakta hai")
+            sent.add(symbol + "-PRE")
+            print("Pre-Alert:", symbol)
         if spread < 0.006 and crossover and was_not and psar_below(df):
             send_telegram(f"🚀 EMA Crossover Alert\nStock: {symbol}\nPrice: {price:.2f}\n5/10/20 EMA ek point pe cross hue\nPSAR Bullish - Daily TF")
             sent.add(symbol)
